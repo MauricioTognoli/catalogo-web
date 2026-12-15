@@ -1,13 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { FileSpreadsheet, PackagePlus, Search, SearchX, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  PackagePlus,
+  Search,
+  SearchX,
+  X,
+} from "lucide-react";
+import { deleteProduct } from "@/actions/products";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { formatPrice } from "@/lib/utils/formatPrice";
 import {
   ALL_CATEGORIES,
   PRODUCT_STATUS_FILTERS,
-  filterProducts,
   type ProductStatusFilter,
 } from "@/lib/admin/product-filters";
 import type { StockState, StockSummary } from "@/lib/stock/availability";
@@ -29,8 +39,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ConfirmDeleteDialog } from "@/components/admin/confirm-delete-dialog";
 import { EmptyState } from "@/components/admin/empty-state";
 import { ProductThumbnail } from "@/components/admin/product-thumbnail";
+import { InventoryDialog } from "./inventory-dialog";
 import { ProductAvailabilitySwitch } from "./product-availability-switch";
 import { ProductRowActions } from "./product-row-actions";
 import { ProductStockButton } from "./product-stock-button";
@@ -54,68 +66,99 @@ export type ProductTableRow = {
 
 type Category = { id: string; name: string };
 
-/**
- * Refleja los filtros en la URL sin pedirle nada al servidor (el listado
- * ya está completo en el cliente). Next integra history.replaceState con
- * useSearchParams, y así los links del dashboard y el "atrás" funcionan.
- */
-function syncUrl(query: string, categoryId: string, status: ProductStatusFilter) {
+const SEARCH_DEBOUNCE_MS = 300;
+
+type FilterState = {
+  query: string;
+  categoryId: string;
+  status: ProductStatusFilter;
+  page: number;
+};
+
+function buildHref(pathname: string, state: FilterState) {
   const params = new URLSearchParams();
-  if (query) params.set("q", query);
-  if (categoryId !== ALL_CATEGORIES) params.set("categoria", categoryId);
-  if (status !== "todos") params.set("estado", status);
+  if (state.query) params.set("q", state.query);
+  if (state.categoryId !== ALL_CATEGORIES) {
+    params.set("categoria", state.categoryId);
+  }
+  if (state.status !== "todos") params.set("estado", state.status);
+  if (state.page > 1) params.set("pagina", String(state.page));
   const search = params.toString();
-  window.history.replaceState(
-    null,
-    "",
-    search ? `?${search}` : window.location.pathname,
-  );
+  return search ? `${pathname}?${search}` : pathname;
 }
 
 export function ProductsTable({
   products,
   categories,
-  initialQuery,
-  initialCategoryId,
-  initialStatus,
+  query,
+  categoryId,
+  status,
+  page,
+  pageCount,
+  filteredTotal,
+  overallTotal,
 }: {
   products: ProductTableRow[];
   categories: Category[];
-  initialQuery: string;
-  initialCategoryId: string;
-  initialStatus: ProductStatusFilter;
+  query: string;
+  categoryId: string;
+  status: ProductStatusFilter;
+  page: number;
+  pageCount: number;
+  filteredTotal: number;
+  overallTotal: number;
 }) {
-  const [query, setQuery] = useState(initialQuery);
-  const [categoryId, setCategoryId] = useState(initialCategoryId);
-  const [status, setStatus] = useState<ProductStatusFilter>(initialStatus);
+  const router = useRouter();
+  const pathname = usePathname();
+  const [navigating, startNavigation] = useTransition();
+  const [queryInput, setQueryInput] = useState(query);
+  const [syncedQuery, setSyncedQuery] = useState(query);
+  const [inventoryId, setInventoryId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMobile = useIsMobile();
 
-  const filtered = useMemo(
-    () => filterProducts(products, { query, categoryId, status }),
-    [products, query, categoryId, status],
-  );
+  if (query !== syncedQuery) {
+    setSyncedQuery(query);
+    setQueryInput(query);
+  }
+
+  const inventoryProduct = products.find((product) => product.id === inventoryId);
+  const deleteTarget = products.find((product) => product.id === deleteId);
 
   const hasFilters =
     query !== "" || categoryId !== ALL_CATEGORIES || status !== "todos";
 
-  function update(next: {
-    query?: string;
-    categoryId?: string;
-    status?: ProductStatusFilter;
-  }) {
-    const nextQuery = next.query ?? query;
-    const nextCategoryId = next.categoryId ?? categoryId;
-    const nextStatus = next.status ?? status;
-    setQuery(nextQuery);
-    setCategoryId(nextCategoryId);
-    setStatus(nextStatus);
-    syncUrl(nextQuery, nextCategoryId, nextStatus);
+  function navigate(next: Partial<FilterState>) {
+    const state: FilterState = {
+      query,
+      categoryId,
+      status,
+      page: 1,
+      ...next,
+    };
+    startNavigation(() => {
+      router.replace(buildHref(pathname, state), { scroll: false });
+    });
+  }
+
+  function handleQueryChange(value: string) {
+    setQueryInput(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      setSyncedQuery(value);
+      navigate({ query: value.trim() });
+    }, SEARCH_DEBOUNCE_MS);
   }
 
   function clearFilters() {
-    update({ query: "", categoryId: ALL_CATEGORIES, status: "todos" });
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    setQueryInput("");
+    setSyncedQuery("");
+    navigate({ query: "", categoryId: ALL_CATEGORIES, status: "todos" });
   }
 
-  if (products.length === 0) {
+  if (overallTotal === 0) {
     return (
       <EmptyState
         icon={PackagePlus}
@@ -142,7 +185,10 @@ export function ProductsTable({
   }
 
   return (
-    <div className="space-y-4">
+    <div
+      className={navigating ? "space-y-4 opacity-70 transition-opacity" : "space-y-4"}
+      aria-busy={navigating}
+    >
       <div className="flex flex-col gap-2 md:flex-row md:items-center">
         <div className="relative flex-1">
           <Search
@@ -151,8 +197,8 @@ export function ProductsTable({
           />
           <Input
             type="search"
-            value={query}
-            onChange={(event) => update({ query: event.target.value })}
+            value={queryInput}
+            onChange={(event) => handleQueryChange(event.target.value)}
             placeholder="Buscar por nombre, material o categoría"
             aria-label="Buscar productos"
             className="pl-8"
@@ -161,7 +207,7 @@ export function ProductsTable({
         <div className="grid grid-cols-2 gap-2 md:flex">
           <Select
             value={categoryId}
-            onValueChange={(value) => update({ categoryId: value })}
+            onValueChange={(value) => navigate({ categoryId: value })}
           >
             <SelectTrigger className="w-full md:w-44" aria-label="Filtrar por categoría">
               <SelectValue />
@@ -178,7 +224,7 @@ export function ProductsTable({
           <Select
             value={status}
             onValueChange={(value) =>
-              update({ status: value as ProductStatusFilter })
+              navigate({ status: value as ProductStatusFilter })
             }
           >
             <SelectTrigger className="w-full md:w-44" aria-label="Filtrar por estado">
@@ -198,8 +244,8 @@ export function ProductsTable({
       <div className="flex min-h-8 items-center justify-between gap-2 text-sm text-muted-foreground">
         <p aria-live="polite">
           {hasFilters
-            ? `${filtered.length} de ${products.length} productos`
-            : `${products.length} ${products.length === 1 ? "producto" : "productos"}`}
+            ? `${filteredTotal} de ${overallTotal} productos`
+            : `${overallTotal} ${overallTotal === 1 ? "producto" : "productos"}`}
         </p>
         {hasFilters && (
           <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -209,7 +255,7 @@ export function ProductsTable({
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {filteredTotal === 0 ? (
         <EmptyState
           icon={SearchX}
           title="No hay productos que coincidan"
@@ -222,9 +268,9 @@ export function ProductsTable({
         />
       ) : (
         <>
-          {/* Móvil: tarjetas. Una tabla de 5 columnas no entra en 360px. */}
-          <ul className="divide-y rounded-xl border md:hidden">
-            {filtered.map((product) => (
+          {isMobile ? (
+          <ul className="divide-y rounded-xl border">
+            {products.map((product) => (
               <li key={product.id} className="flex items-center gap-3 p-3">
                 <Link
                   href={`/admin/productos/${product.id}`}
@@ -239,18 +285,30 @@ export function ProductsTable({
                     </p>
                   </div>
                 </Link>
-                <ProductStockButton product={product} summary={product.stockSummary} />
+                <ProductStockButton
+                  productName={product.name}
+                  sizeCount={product.sizes.length}
+                  summary={product.stockSummary}
+                  onAdjust={() => setInventoryId(product.id)}
+                />
                 <ProductAvailabilitySwitch
                   productId={product.id}
                   productName={product.name}
                   available={product.available}
                 />
-                <ProductRowActions product={product} />
+                <ProductRowActions
+                  id={product.id}
+                  name={product.name}
+                  slug={product.slug}
+                  available={product.available}
+                  onAdjustStock={() => setInventoryId(product.id)}
+                  onDelete={() => setDeleteId(product.id)}
+                />
               </li>
             ))}
           </ul>
-
-          <div className="hidden overflow-hidden rounded-xl border md:block">
+          ) : (
+          <div className="overflow-hidden rounded-xl border">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -265,7 +323,7 @@ export function ProductsTable({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((product) => (
+                {products.map((product) => (
                   <TableRow key={product.id}>
                     <TableCell className="pl-4">
                       <Link
@@ -297,8 +355,10 @@ export function ProductsTable({
                     </TableCell>
                     <TableCell>
                       <ProductStockButton
-                        product={product}
+                        productName={product.name}
+                        sizeCount={product.sizes.length}
                         summary={product.stockSummary}
+                        onAdjust={() => setInventoryId(product.id)}
                       />
                     </TableCell>
                     <TableCell>
@@ -309,14 +369,76 @@ export function ProductsTable({
                       />
                     </TableCell>
                     <TableCell className="pr-4 text-right">
-                      <ProductRowActions product={product} />
+                      <ProductRowActions
+                        id={product.id}
+                        name={product.name}
+                        slug={product.slug}
+                        available={product.available}
+                        onAdjustStock={() => setInventoryId(product.id)}
+                        onDelete={() => setDeleteId(product.id)}
+                      />
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           </div>
+          )}
+
+          {pageCount > 1 && (
+            <nav
+              aria-label="Paginación"
+              className="flex items-center justify-between gap-2"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || navigating}
+                onClick={() => navigate({ page: page - 1 })}
+              >
+                <ChevronLeft />
+                Anterior
+              </Button>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                Página {page} de {pageCount}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= pageCount || navigating}
+                onClick={() => navigate({ page: page + 1 })}
+              >
+                Siguiente
+                <ChevronRight />
+              </Button>
+            </nav>
+          )}
         </>
+      )}
+
+      {inventoryProduct && (
+        <InventoryDialog
+          key={inventoryProduct.id}
+          product={inventoryProduct}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInventoryId(null);
+          }}
+        />
+      )}
+      {deleteTarget && (
+        <ConfirmDeleteDialog
+          key={deleteTarget.id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleteId(null);
+          }}
+          title={`¿Eliminar "${deleteTarget.name}"?`}
+          description="Se borran también sus fotos y talles. Esta acción no se puede deshacer. Si solo querés sacarlo de la tienda, ocultalo."
+          action={deleteProduct}
+          fields={{ productId: deleteTarget.id }}
+          successMessage="Producto eliminado"
+        />
       )}
     </div>
   );

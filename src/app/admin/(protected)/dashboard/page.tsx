@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentBusiness } from "@/lib/business/getCurrentBusiness";
+import { loadProductFacts } from "@/lib/admin/product-listing";
 import { formatPrice } from "@/lib/utils/formatPrice";
 import { summarizeStock } from "@/lib/stock/availability";
 import { StockBadge } from "@/components/admin/stock-badge";
@@ -47,8 +48,6 @@ type DashboardProductRow = {
   price: number;
   available: boolean;
   stock: number | null;
-  category_id: string | null;
-  created_at: string;
   product_image: { url: string; position: number }[];
   product_size: { stock: number | null; available: boolean }[];
 };
@@ -76,16 +75,20 @@ export default async function DashboardPage() {
 
   const supabase = await createClient();
   const [
-    { data: products, error: productsError },
+    facts,
+    { data: latestProducts, error: latestError },
     { count: categoryCount, error: categoriesError },
   ] = await Promise.all([
+    loadProductFacts(supabase, business.id),
     supabase
       .from("product")
       .select(
-        "id, name, price, available, stock, category_id, created_at, product_image(url, position), product_size(stock, available)",
+        "id, name, price, available, stock, product_image(url, position), product_size(stock, available)",
       )
       .eq("business_id", business.id)
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(LATEST_PRODUCTS_LIMIT)
       .returns<DashboardProductRow[]>(),
     supabase
       .from("category")
@@ -93,36 +96,29 @@ export default async function DashboardPage() {
       .eq("business_id", business.id),
   ]);
 
-  if (productsError || categoriesError) {
-    throw productsError ?? categoriesError;
+  if (latestError || categoriesError) {
+    throw latestError ?? categoriesError;
   }
 
-  const totalProducts = products.length;
-  const availableProducts = products.filter((product) => product.available).length;
+  const totalProducts = facts.length;
+  const availableProducts = facts.filter((product) => product.available).length;
   const hiddenProducts = totalProducts - availableProducts;
-  const withoutCategory = products.filter(
-    (product) => product.category_id === null,
+  const withoutCategory = facts.filter(
+    (product) => product.categoryId === null,
   ).length;
-  const withoutImage = products.filter(
-    (product) => product.product_image.length === 0,
-  ).length;
+  const withoutImage = facts.filter((product) => product.imageCount === 0).length;
   const categories = categoryCount ?? 0;
 
-  // Solo importan los visibles: un producto oculto sin stock no afecta
-  // a la tienda.
-  const visibleStock = products
-    .filter((product) => product.available)
-    .map((product) =>
-      summarizeStock({ stock: product.stock, sizes: product.product_size }),
-    );
-  const outOfStock = visibleStock.filter((stock) => stock.state === "out").length;
-  const lowStock = visibleStock.filter((stock) => stock.state === "low").length;
-  const untrackedStock = products.filter(
-    (product) =>
-      summarizeStock({ stock: product.stock, sizes: product.product_size })
-        .state === "untracked",
+  const visibleFacts = facts.filter((product) => product.available);
+  const outOfStock = visibleFacts.filter(
+    (product) => product.stockState === "out",
   ).length;
-  const latestProducts = products.slice(0, LATEST_PRODUCTS_LIMIT);
+  const lowStock = visibleFacts.filter(
+    (product) => product.stockState === "low",
+  ).length;
+  const untrackedStock = facts.filter(
+    (product) => product.stockState === "untracked",
+  ).length;
 
   const setupSteps = [
     {
