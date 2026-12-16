@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { Gem, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Gem, ImageIcon, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { deleteCategory } from "@/actions/categories";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,14 +31,31 @@ export function CategoryRow({
   return (
     <TableRow>
       <TableCell className="pl-4">
-        <button
-          type="button"
-          onClick={() => setEditOpen(true)}
-          className="rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          {category.name}
-        </button>
-        <p className="font-mono text-xs text-muted-foreground">/{category.slug}</p>
+        <div className="flex items-center gap-3">
+          <div className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted">
+            {category.image_url ? (
+              <Image
+                src={category.image_url}
+                alt=""
+                fill
+                sizes="40px"
+                className="object-cover"
+              />
+            ) : (
+              <ImageIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              className="rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              {category.name}
+            </button>
+            <p className="font-mono text-xs text-muted-foreground">/{category.slug}</p>
+          </div>
+        </div>
       </TableCell>
       <TableCell className="text-right tabular-nums">
         {productCount > 0 ? (

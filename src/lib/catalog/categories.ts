@@ -7,6 +7,7 @@ export type PublicCategory = {
   name: string;
   slug: string;
   position: number;
+  image_url: string | null;
 };
 
 export const getPublicCategories = cache(
@@ -15,7 +16,7 @@ export const getPublicCategories = cache(
 
     const { data, error } = await supabase
       .from("category")
-      .select("id, business_id, name, slug, position")
+      .select("id, business_id, name, slug, position, image_url")
       .eq("business_id", businessId)
       .order("position", { ascending: true });
 

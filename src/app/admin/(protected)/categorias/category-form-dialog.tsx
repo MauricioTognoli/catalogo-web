@@ -15,12 +15,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CategoryImageField } from "./category-image-field";
 
 export type Category = {
   id: string;
   name: string;
   slug: string;
   position: number;
+  image_url: string | null;
 };
 
 /** Alta (solo nombre, el slug se genera) o edición completa. */
@@ -71,6 +73,11 @@ export function CategoryFormDialog({
               autoFocus
             />
           </div>
+
+          <CategoryImageField
+            key={category?.image_url ?? "none"}
+            imageUrl={category?.image_url ?? null}
+          />
 
           {isEdit && (
             <div className="grid gap-5 sm:grid-cols-[1fr_7rem]">

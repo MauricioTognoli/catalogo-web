@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getPublicBusiness } from "@/lib/catalog/business";
 import { getPublicCategories } from "@/lib/catalog/categories";
+import { categoryImageUrl } from "@/lib/catalog/category-image";
 import { filterByCategory, getPublicProducts } from "@/lib/catalog/products";
 import {
   collectionHiddenReason,
@@ -21,6 +22,8 @@ import { homeJsonLd } from "@/lib/seo/structured-data";
 import { JsonLd } from "@/components/seo/json-ld";
 import { ProductGrid } from "@/components/catalog/product-grid";
 import { HeroBanner } from "@/components/catalog/hero-banner";
+import { CategoryCircles } from "@/components/catalog/category-circles";
+import { STORE_CONTAINER } from "@/components/catalog/store-section";
 import { CategoryTabs } from "@/components/catalog/category-tabs";
 import { SectionHeading } from "@/components/catalog/section-heading";
 import { StoreSection } from "@/components/catalog/store-section";
@@ -30,6 +33,7 @@ import {
 } from "@/components/catalog/collection-blocks";
 import { PromoBanner } from "@/components/catalog/promo-banner";
 import { ImageGallery } from "@/components/catalog/image-gallery";
+import { AllProductsBanner } from "@/components/catalog/all-products-banner";
 import { OfferBanner } from "@/components/catalog/offer-banner";
 import { OfferRefresher } from "@/components/catalog/offer-refresher";
 import { getFeaturedOffer } from "@/lib/offers/queries";
@@ -38,6 +42,7 @@ import { inStockFirst } from "@/lib/stock/availability";
 
 const NEW_ARRIVALS_LIMIT = 8;
 const TOP_PRODUCTS_PER_CATEGORY = 4;
+const ALL_PRODUCTS_BANNER_IMAGES = 4;
 const SHARE_IMAGE_PATH = "/og-image.jpg";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -88,6 +93,14 @@ export default async function HomePage() {
   }));
 
   const newArrivals = products.slice(0, NEW_ARRIVALS_LIMIT);
+  const bannerImages = [
+    ...new Set(
+      [
+        ...categories.map((category) => categoryImageUrl(category, products)),
+        ...products.map((product) => product.mainImageUrl),
+      ].filter((url): url is string => url !== null),
+    ),
+  ].slice(0, ALL_PRODUCTS_BANNER_IMAGES);
   const featured = inStockFirst(visibleFeatured(config.featured.productIds, products));
 
   // Los botones solo apuntan a destinos que existen y se ven: si una
@@ -110,6 +123,21 @@ export default async function HomePage() {
   return (
     <>
       <JsonLd data={homeJsonLd(business, getSiteUrl())} />
+
+      {categories.length > 0 && (
+        <CategoryCircles
+          label="Categorías"
+          allHref="/productos"
+          categoryHref={(slug) => `/categorias/${slug}`}
+          categories={categories.map((category) => ({
+            id: category.id,
+            name: category.name,
+            slug: category.slug,
+            imageUrl: categoryImageUrl(category, products),
+          }))}
+          className={`${STORE_CONTAINER} py-8 md:py-10`}
+        />
+      )}
 
       <HeroBanner
         eyebrow={config.hero.eyebrow}
@@ -138,6 +166,10 @@ export default async function HomePage() {
             }
           />
         </StoreSection>
+      )}
+
+      {products.length > 0 && (
+        <AllProductsBanner productCount={products.length} imageUrls={bannerImages} />
       )}
 
       <StoreSection
