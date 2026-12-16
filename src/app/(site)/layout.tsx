@@ -14,7 +14,6 @@ import { SiteFooter } from "@/components/catalog/site-footer";
 import { PreviewBar } from "@/components/catalog/preview-bar";
 import { STORE_CONTAINER } from "@/components/catalog/store-section";
 import { StoreBrandProvider } from "@/components/catalog/store-loader";
-import { LinkPendingIndicator } from "@/components/catalog/link-pending-indicator";
 import { getPublicStorefront } from "@/lib/storefront/queries";
 
 const playfair = Playfair_Display({
@@ -134,25 +133,6 @@ async function StoreFrame({
           <SearchForm inputId="q-mobile" />
         </div>
 
-        {categories.length > 0 && (
-          <nav aria-label="Categorías" className="border-t border-zinc-100">
-            <ul
-              className={`flex min-w-0 gap-8 overflow-x-auto py-3 text-xs md:flex-wrap md:justify-center md:overflow-visible ${STORE_CONTAINER}`}
-            >
-              {categories.map((category) => (
-                <li key={category.id} className="shrink-0">
-                  <Link
-                    href={`/categorias/${category.slug}`}
-                    className="font-medium tracking-[0.15em] text-zinc-700 uppercase hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                  >
-                    {category.name}
-                    <LinkPendingIndicator variant="inline" className="ml-2" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
       </header>
 
       <main className="flex-1">{children}</main>

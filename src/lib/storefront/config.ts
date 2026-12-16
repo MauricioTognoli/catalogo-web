@@ -13,6 +13,7 @@
 
 export const PAGE_TARGETS = {
   inicio: { label: "Inicio", href: "/" },
+  productos: { label: "Todos los productos", href: "/productos" },
   novedades: { label: "Novedades (inicio)", href: "/#productos" },
   destacados: { label: "Destacados (inicio)", href: "/#destacados" },
 } as const;
@@ -126,7 +127,7 @@ export function defaultStorefrontConfig(): StorefrontConfig {
       eyebrow: "",
       title: "",
       description: "",
-      cta: { label: "Comprar ahora", target: null },
+      cta: { label: "Comprar ahora", target: { type: "page", page: "productos" } },
     },
     gallery: { title: "Galería", subtitle: "", images: [] },
   };

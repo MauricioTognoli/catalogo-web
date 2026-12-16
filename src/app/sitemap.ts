@@ -55,6 +55,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     home,
+    {
+      url: url("/productos"),
+      changeFrequency: "daily" as const,
+      priority: 0.9,
+    },
     ...categories.map((category) => ({
       url: url(`/categorias/${category.slug}`),
       lastModified: category.updated_at,

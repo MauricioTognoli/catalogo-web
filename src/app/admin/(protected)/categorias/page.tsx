@@ -24,6 +24,7 @@ type CategoryListRow = {
   name: string;
   slug: string;
   position: number;
+  image_url: string | null;
   // Agregado de PostgREST: una sola fila con el conteo de productos.
   product: { count: number }[];
 };
@@ -46,7 +47,7 @@ export default async function CategoriasPage({
   const [{ data: categories, error }, { nueva }] = await Promise.all([
     supabase
       .from("category")
-      .select("id, name, slug, position, product(count)")
+      .select("id, name, slug, position, image_url, product(count)")
       .eq("business_id", business.id)
       .order("position", { ascending: true })
       .returns<CategoryListRow[]>(),

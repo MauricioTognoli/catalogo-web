@@ -5,8 +5,71 @@ import { revalidateCatalog } from "@/lib/catalog/revalidate";
 import { getCurrentBusiness } from "@/lib/business/getCurrentBusiness";
 import { createClient } from "@/lib/supabase/server";
 import { slugify } from "@/lib/utils/slugify";
+import { getStoragePathFromPublicUrl } from "@/lib/storage/getStoragePathFromPublicUrl";
 
 const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const BUSINESS_ASSETS_BUCKET = "business-assets";
+const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+const EXTENSION_BY_MIME_TYPE: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
+
+function readImageFile(formData: FormData): { file: File | null; error: string | null } {
+  const value = formData.get("image");
+
+  if (!(value instanceof File) || value.size === 0) {
+    return { file: null, error: null };
+  }
+
+  if (!EXTENSION_BY_MIME_TYPE[value.type]) {
+    return { file: null, error: "Formato no permitido. Usá JPG, PNG o WEBP." };
+  }
+
+  if (value.size > MAX_IMAGE_SIZE_BYTES) {
+    return { file: null, error: "La imagen no puede superar los 5 MB." };
+  }
+
+  return { file: value, error: null };
+}
+
+async function uploadCategoryImage(
+  supabase: SupabaseServerClient,
+  businessId: string,
+  file: File,
+): Promise<{ path: string; url: string } | null> {
+  const path = `${businessId}/category/${crypto.randomUUID()}.${EXTENSION_BY_MIME_TYPE[file.type]}`;
+
+  const { error } = await supabase.storage
+    .from(BUSINESS_ASSETS_BUCKET)
+    .upload(path, file, { contentType: file.type, upsert: false });
+
+  if (error) {
+    return null;
+  }
+
+  const {
+    data: { publicUrl },
+  } = supabase.storage.from(BUSINESS_ASSETS_BUCKET).getPublicUrl(path);
+
+  return { path, url: publicUrl };
+}
+
+async function removeCategoryImage(
+  supabase: SupabaseServerClient,
+  imageUrl: string | null,
+) {
+  if (!imageUrl) return;
+
+  const path = getStoragePathFromPublicUrl(imageUrl, BUSINESS_ASSETS_BUCKET);
+
+  if (path) {
+    await supabase.storage.from(BUSINESS_ASSETS_BUCKET).remove([path]);
+  }
+}
 
 export type CategoryActionState = {
   error: string | null;
@@ -36,6 +99,12 @@ export async function createCategory(
     return { error: "El nombre debe incluir al menos una letra o número." };
   }
 
+  const image = readImageFile(formData);
+
+  if (image.error) {
+    return { error: image.error };
+  }
+
   const supabase = await createClient();
 
   // Posición automática: al final de la lista actual del negocio.
@@ -53,14 +122,29 @@ export async function createCategory(
 
   const position = lastCategory ? lastCategory.position + 1 : 0;
 
+  let uploaded: { path: string; url: string } | null = null;
+
+  if (image.file) {
+    uploaded = await uploadCategoryImage(supabase, business.id, image.file);
+
+    if (!uploaded) {
+      return { error: "No se pudo subir la imagen. Probá de nuevo." };
+    }
+  }
+
   const { error: insertError } = await supabase.from("category").insert({
     business_id: business.id,
     name,
     slug,
     position,
+    image_url: uploaded?.url ?? null,
   });
 
   if (insertError) {
+    if (uploaded) {
+      await supabase.storage.from(BUSINESS_ASSETS_BUCKET).remove([uploaded.path]);
+    }
+
     if (insertError.code === "23505") {
       return {
         error: `Ya existe una categoría con el slug "${slug}". Cambiá el nombre para generar uno distinto.`,
@@ -113,6 +197,14 @@ export async function updateCategory(
     return { error: "La posición debe ser un número entero mayor o igual a 0." };
   }
 
+  const image = readImageFile(formData);
+
+  if (image.error) {
+    return { error: image.error };
+  }
+
+  const removeImage = formData.get("removeImage") === "1";
+
   const supabase = await createClient();
 
   // Confirmamos que la categoría pertenece al negocio actual antes de
@@ -120,7 +212,7 @@ export async function updateCategory(
   // de un "0 filas afectadas" silencioso.
   const { data: existingCategory, error: fetchError } = await supabase
     .from("category")
-    .select("id")
+    .select("id, image_url")
     .eq("id", categoryId)
     .eq("business_id", business.id)
     .maybeSingle();
@@ -133,19 +225,43 @@ export async function updateCategory(
     return { error: "La categoría no existe o no te pertenece." };
   }
 
+  let uploaded: { path: string; url: string } | null = null;
+
+  if (image.file) {
+    uploaded = await uploadCategoryImage(supabase, business.id, image.file);
+
+    if (!uploaded) {
+      return { error: "No se pudo subir la imagen. Probá de nuevo." };
+    }
+  }
+
+  const imageChange = uploaded
+    ? { image_url: uploaded.url }
+    : removeImage
+      ? { image_url: null }
+      : {};
+
   const { error: updateError } = await supabase
     .from("category")
-    .update({ name, slug, position })
+    .update({ name, slug, position, ...imageChange })
     .eq("id", categoryId)
     .eq("business_id", business.id);
 
   if (updateError) {
+    if (uploaded) {
+      await supabase.storage.from(BUSINESS_ASSETS_BUCKET).remove([uploaded.path]);
+    }
+
     if (updateError.code === "23505") {
       return {
         error: `Ya existe otra categoría con el slug "${slug}" en tu negocio.`,
       };
     }
     return { error: "No se pudo actualizar la categoría. Probá de nuevo." };
+  }
+
+  if (uploaded || removeImage) {
+    await removeCategoryImage(supabase, existingCategory.image_url);
   }
 
   revalidateCatalog();
@@ -175,7 +291,7 @@ export async function deleteCategory(
 
   const { data: existingCategory, error: fetchError } = await supabase
     .from("category")
-    .select("id")
+    .select("id, image_url")
     .eq("id", categoryId)
     .eq("business_id", business.id)
     .maybeSingle();
@@ -200,6 +316,8 @@ export async function deleteCategory(
   if (deleteError) {
     return { error: "No se pudo eliminar la categoría. Probá de nuevo." };
   }
+
+  await removeCategoryImage(supabase, existingCategory.image_url);
 
   revalidateCatalog();
   revalidatePath("/admin/categorias");
